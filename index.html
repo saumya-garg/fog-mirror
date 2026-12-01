@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fog Mirror</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,600;9..40,700&family=Pinyon+Script&display=swap" rel="stylesheet">
+<style>
+  :root { --pink:#f7bcd2; --pink-ink:#3a1424; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { height:100%; background:#0b0b0c; overflow:hidden; color:#fff;
+    font-family:'DM Sans', system-ui, -apple-system, sans-serif; }
+  video { display:none; }
+  #view { position:fixed; inset:0; width:100%; height:100%; display:block; touch-action:none; cursor:crosshair; }
+
+  /* start screen */
+  #start { position:fixed; inset:0; z-index:20; background:#0b0b0c; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; text-align:center; padding:2rem; transition:opacity .6s; }
+  #start.gone { opacity:0; pointer-events:none; }
+  #start h1 { font-weight:700; font-size:clamp(2.6rem,6vw,4.4rem); letter-spacing:-.035em; line-height:1; }
+  #start .by { font-family:'Pinyon Script', cursive; color:var(--pink); font-size:clamp(1.7rem,3.6vw,2.5rem); margin-top:.1rem; }
+  #start .small { opacity:.55; font-size:.85rem; margin-top:1.1rem; }
+  #startBtn { margin-top:1.3rem; background:var(--pink); color:var(--pink-ink); border:0; border-radius:7px;
+    padding:.62rem 2.4rem; font:600 .95rem 'DM Sans', sans-serif; cursor:pointer; transition:transform .15s; }
+  #startBtn:hover { transform:translateY(-1px); }
+  #status { font-size:.8rem; opacity:.6; margin-top:.9rem; min-height:1.2em; }
+  #keys { position:absolute; bottom:1.6rem; font-size:.75rem; opacity:.35; line-height:1.7; }
+
+  /* hint toast */
+  #hint { position:fixed; top:22px; left:50%; transform:translateX(-50%); z-index:6; font-size:.85rem;
+    padding:.45rem 1rem; border-radius:999px; background:rgba(20,20,24,.35); backdrop-filter:blur(10px);
+    -webkit-backdrop-filter:blur(10px); opacity:0; transition:opacity .5s; pointer-events:none; white-space:nowrap; }
+  #hint.show { opacity:1; }
+
+  /* control pill */
+  #bar { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); z-index:6; display:flex; align-items:center;
+    gap:12px; padding:8px 10px 8px 16px; border-radius:999px; background:rgba(255,255,255,.26);
+    backdrop-filter:blur(16px) saturate(1.2); -webkit-backdrop-filter:blur(16px) saturate(1.2);
+    box-shadow:0 4px 24px rgba(0,0,0,.08); opacity:0; transition:opacity .45s; }
+  #bar.show { opacity:1; }
+  #bar .dot { border-radius:50%; background:rgba(255,255,255,.9); flex:none; }
+  #brush, #fog { -webkit-appearance:none; appearance:none; width:130px; height:4px; border-radius:4px;
+    background:rgba(255,255,255,.55); outline:none; cursor:pointer; }
+  #fog { width:90px; }
+  #brush::-webkit-slider-thumb, #fog::-webkit-slider-thumb { -webkit-appearance:none; width:18px; height:18px; border-radius:50%; background:#fff;
+    box-shadow:0 1px 4px rgba(0,0,0,.25); }
+  #brush::-moz-range-thumb, #fog::-moz-range-thumb { width:18px; height:18px; border:0; border-radius:50%; background:#fff; box-shadow:0 1px 4px rgba(0,0,0,.25); }
+  .sep { width:1px; height:20px; background:rgba(255,255,255,.45); }
+  #bar button { width:34px; height:34px; border-radius:50%; border:0; background:rgba(255,255,255,.22); color:#fff;
+    display:grid; place-items:center; cursor:pointer; transition:background .2s; }
+  #bar button:hover { background:rgba(255,255,255,.4); }
+  #bar svg { width:18px; height:18px; }
+  #mic { cursor:pointer; width:8px; height:8px; border-radius:50%; background:rgba(255,255,255,.35); margin:0 6px 0 2px; transition:background .15s, box-shadow .15s; }
+  #mic.on { background:var(--pink); box-shadow:0 0 10px var(--pink); }
+  #mic.off { background:transparent; border:1px solid rgba(255,255,255,.5); }
+
+  #flash { position:fixed; inset:0; background:#fff; opacity:0; pointer-events:none; z-index:15; transition:opacity .5s; }
+  #flash.on { opacity:.85; transition:none; }
+  #debug { position:fixed; left:12px; top:12px; z-index:7; font:12px/1.5 ui-monospace, Menlo, monospace;
+    background:rgba(0,0,0,.55); padding:8px 10px; border-radius:8px; display:none; white-space:pre; }
+  body.clean #bar, body.clean #hint { display:none; }
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted></video>
+<canvas id="view"></canvas>
+<div id="hint"></div>
+<div id="flash"></div>
+<div id="debug"></div>
+
+<div id="bar">
+  <span class="dot" style="width:6px;height:6px"></span>
+  <input id="brush" type="range" min="10" max="90" value="34" aria-label="Brush size">
+  <span class="dot" style="width:14px;height:14px"></span>
+  <span class="sep"></span>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="width:15px;height:15px;opacity:.8"><path d="M7 17h10a3.5 3.5 0 0 0 .5-6.96A5 5 0 0 0 7.8 9.2 4 4 0 0 0 7 17z"/></svg>
+  <input id="fog" type="range" min="0" max="100" value="30" aria-label="Fog thickness" title="Fog thickness">
+  <span class="sep"></span>
+  <button id="refog" title="Fog it all back (R)" aria-label="Fog it all back">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18h10a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.2 9.1 4.5 4.5 0 0 0 7 18z"/></svg>
+  </button>
+  <button id="snap" title="Take a picture (S)" aria-label="Take a picture">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.2-2h6.6l1.2 2h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.4"/></svg>
+  </button>
+  <span id="mic" title="breath detection: glows when it hears you blow · click (or M) to turn off" role="button"></span>
+</div>
+
+<div id="start">
+  <h1>Fog Mirror</h1>
+  <div class="by">by saumya</div>
+  <div class="small">uses your camera and microphone · nothing leaves your device</div>
+  <button id="startBtn">Start</button>
+  <div id="status"></div>
+  <div id="keys">pinch to write, let go to stop · blow to fog it back · hold space = breathe · touchscreens work too<br>S picture · R re-fog · M mic on/off · A air drawing · H hide controls · L show tracking dots · [ ] brush · D debug</div>
+</div>
+
+<script>
+addEventListener('error', e => { const s = document.getElementById('status'); if (s) s.textContent = 'error: ' + e.message; });
+</script>
+<script type="module">
+const MP_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
+
+/* ---------- settings (tweak these) ---------- */
+const CFG = {
+  hold: 5000,          // ms a stroke stays fully clear after you finish it
+  life: 16000,         // ms until it has completely fogged back over
+  fogWidth: 180,       // smaller = blurrier fog
+  fog: 0.3,            // fog thickness 0–1 (also the cloud slider)
+  maskScale: 0.5,      // stroke mask resolution (0.5 = fast, still clean edges)
+  pinchOn: 0.22,       // thumb–index distance / hand size to START drawing (smaller = stricter)
+  pinchOff: 0.40,      // ...and to STOP drawing (gap avoids flicker)
+  pinchHoldFrames: 4,
+  lazy: 12,            // stabilizer radius in px: bigger = smoother, slightly more lag  // frames the pinch must hold before the pen goes down
+  drips: false,         // little water drips running down from strokes
+  puffEvery: 70,       // ms between breath puffs while blowing
+  glowLife: 2200,      // ms the visible breath haze lingers
+  blowDb: 26,          // how far above room noise counts as blowing
+  blowFlat: 0.2,      // how "noisy" (vs voice-like) the sound must be
+};
+const WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
+const HAND_MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+
+/* ---------- setup ---------- */
+const $ = s => document.querySelector(s);
+const video = $('#cam'), view = $('#view'), ctx = view.getContext('2d');
+const mk = () => { const c = document.createElement('canvas'); return [c, c.getContext('2d')]; };
+const [fogC, fogX] = mk(), [maskC, maskX] = mk(), [sharpC, sharpX] = mk();
+const filterOK = typeof fogX.filter === 'string';
+
+let W = 0, H = 0, DPR = 1, brush = 34;
+const strokes = [];      // { pts:[{x,y}], w, t0, tEnd, drip? }
+const puffs = [];        // { x, y, r, s, t }
+let active = null;
+const pen = { x:0, y:0, seen:false, down:false, src:null, t:0 };
+let mouth = null, hand = null, face = null, started = false, airDraw = true;
+let micOn = true, blowing = false, blowLevel = 0, keyBreath = false, refogT = -1e9;
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 1.25);
+  W = Math.round(innerWidth * DPR); H = Math.round(innerHeight * DPR);
+  view.width = sharpC.width = W; view.height = sharpC.height = H;
+  maskC.width = Math.max(2, Math.round(W * CFG.maskScale)); maskC.height = Math.max(2, Math.round(H * CFG.maskScale));
+  fogC.width = CFG.fogWidth; fogC.height = Math.max(2, Math.round(CFG.fogWidth * H / W));
+  strokes.length = 0; puffs.length = 0; active = null;
+}
+
+/* ---------- geometry: camera is drawn mirrored + "cover" fitted ---------- */
+function drawVideoCover(c, w, h) {
+  const vw = video.videoWidth || 1280, vh = video.videoHeight || 720, s = Math.max(w / vw, h / vh);
+  const dw = vw * s, dh = vh * s;
+  c.save(); c.translate(w, 0); c.scale(-1, 1); c.drawImage(video, (w - dw) / 2, (h - dh) / 2, dw, dh); c.restore();
+}
+function cover() {
+  const vw = video.videoWidth || 1280, vh = video.videoHeight || 720, s = Math.max(W / vw, H / vh);
+  const dw = vw * s, dh = vh * s;
+  return { vw, vh, dw, dh, ox: (W - dw) / 2, oy: (H - dh) / 2 };
+}
+const toScreen = (p, cv) => ({ x: W - (cv.ox + p.x * cv.dw), y: cv.oy + p.y * cv.dh });
+
+/* ---------- One-Euro filter: smooth when slow, responsive when fast ---------- */
+class LowPass { constructor() { this.y = null; } f(x, a) { this.y = this.y === null ? x : a * x + (1 - a) * this.y; return this.y; } }
+class OneEuro {
+  constructor(minC = 1.4, beta = 2.5, dC = 1) { Object.assign(this, { minC, beta, dC }); this.reset(); }
+  reset() { this.x = new LowPass(); this.dx = new LowPass(); this.t = null; }
+  a(c, dt) { const tau = 1 / (2 * Math.PI * c); return 1 / (1 + tau / dt); }
+  filter(v, t) {
+    if (this.t === null) { this.t = t; this.dx.f(0, 1); return this.x.f(v, 1); }
+    const dt = Math.max(1e-3, t - this.t); this.t = t;
+    const ed = this.dx.f((v - this.x.y) / dt, this.a(this.dC, dt));
+    return this.x.f(v, this.a(this.minC + this.beta * Math.abs(ed), dt));
+  }
+}
+const fx = new OneEuro(1.0, 1.5), fy = new OneEuro(1.0, 1.5);
+const brushPt = { x: 0, y: 0 };
+
+/* ---------- strokes ---------- */
+function addPoint(x, y, now) {
+  if (!active) { active = { pts: [{ x, y }], w: brush * DPR, t0: now, tEnd: null }; strokes.push(active); return; }
+  const last = active.pts[active.pts.length - 1], d = Math.hypot(x - last.x, y - last.y);
+  if (d < 1.5 * DPR) return;
+  active.pts.push({ x, y });
+  if (CFG.drips && Math.random() < d / (active.w * 40)) spawnDrip(x, y, active.w, now);
+}
+function endStroke(now) { if (active) { active.tEnd = now; active = null; } }
+function spawnDrip(x, y, w, now) {
+  strokes.push({ pts: [{ x, y }], w: w * 0.3, t0: now, tEnd: null,
+    drip: { x, y0: y, len: (0.04 + Math.random() * 0.07) * H, dur: 1500 + Math.random() * 2500, wob: Math.random() * 1000 } });
+}
+function updateDrips(now) {
+  for (const s of strokes) {
+    if (!s.drip || s.tEnd !== null) continue;
+    const p = (now - s.t0) / s.drip.dur;
+    if (p >= 1) { s.tEnd = now; continue; }
+    const y = s.drip.y0 + (1 - (1 - p) ** 2) * s.drip.len;
+    const x = s.drip.x + Math.sin((y + s.drip.wob) * 0.05) * 1.2 * DPR;
+    const l = s.pts[s.pts.length - 1];
+    if (y - l.y > 1) s.pts.push({ x, y });
+  }
+}
+function strokeAlpha(s, now) {
+  const age = now - (s.tEnd ?? now);
+  if (age < CFG.hold) return 1;
+  const k = Math.min(1, (age - CFG.hold) / (CFG.life - CFG.hold));
+  return 1 - k * k * (3 - 2 * k);
+}
+function prune(now) {
+  for (let i = strokes.length - 1; i >= 0; i--) {
+    const s = strokes[i];
+    if (s !== active && s.tEnd !== null && now - s.tEnd > CFG.life) strokes.splice(i, 1);
+  }
+  while (puffs.length && now - puffs[0].t > CFG.life + 10000) puffs.shift();
+}
+function tracePath(c, pts) {
+  c.beginPath(); c.moveTo(pts[0].x, pts[0].y);
+  if (pts.length < 3) { for (const p of pts) c.lineTo(p.x + 0.01, p.y); return; }
+  for (let i = 1; i < pts.length - 1; i++) {
+    c.quadraticCurveTo(pts[i].x, pts[i].y, (pts[i].x + pts[i + 1].x) / 2, (pts[i].y + pts[i + 1].y) / 2);
+  }
+  const l = pts[pts.length - 1]; c.lineTo(l.x, l.y);
+}
+
+/* ---------- breath ---------- */
+function emitPuff(now) {
+  const fresh = mouth && now - mouth.t < 1500;
+  const x = fresh ? mouth.x : W / 2, y = fresh ? mouth.y : H * 0.62;
+  const r = fresh ? mouth.r : Math.min(W, H) * 0.22;
+  const s = keyBreath ? 0.6 : 0.35 + 0.45 * blowLevel;
+  puffs.push({ x: x + (Math.random() - .5) * r * .15, y: y + (Math.random() - .5) * r * .15, r: r * (0.85 + Math.random() * .3), s, t: now });
+}
+
+/* ---------- mic: detects the broadband "whoosh" of blowing ---------- */
+let an = null, abuf = null, sr = 48000, floorDb = null, candSince = 0, quietSince = 0, dbg = {};
+function setupMic(stream) {
+  const AC = window.AudioContext || window.webkitAudioContext, ac = new AC();
+  ac.resume();
+  an = ac.createAnalyser(); an.fftSize = 1024; an.smoothingTimeConstant = 0.2;
+  ac.createMediaStreamSource(stream).connect(an);
+  abuf = new Float32Array(an.frequencyBinCount); sr = ac.sampleRate;
+}
+function readMic(now, dt) {
+  if (!an || !micOn) { blowing = false; return; }
+  an.getFloatFrequencyData(abuf);
+  const hz = sr / an.fftSize, lo = Math.max(1, Math.floor(60 / hz)), hi = Math.min(abuf.length - 1, Math.floor(5000 / hz));
+  let sum = 0, logSum = 0, n = 0;
+  for (let i = lo; i <= hi; i++) { const p = Math.pow(10, Math.max(-140, abuf[i]) / 10); sum += p; logSum += Math.log(p); n++; }
+  const mean = sum / n, level = 10 * Math.log10(mean), flat = Math.exp(logSum / n) / mean;
+  if (floorDb === null || level < floorDb) floorDb = level; else floorDb += (level - floorDb) * Math.min(1, dt * 0.05);
+  const above = level - floorDb, cand = above > CFG.blowDb && flat > CFG.blowFlat;
+  if (cand) { quietSince = 0; if (!candSince) candSince = now; if (now - candSince > 250) blowing = true; }
+  else { candSince = 0; if (!quietSince) quietSince = now; if (now - quietSince > 200) blowing = false; }
+  const target = blowing ? Math.min(1, Math.max(0, (above - CFG.blowDb) / 20)) : 0;
+  blowLevel += (target - blowLevel) * Math.min(1, dt * 8);
+  dbg = { level: level.toFixed(1), floor: floorDb.toFixed(1), above: above.toFixed(1), flat: flat.toFixed(3), blowing };
+}
+
+/* ---------- tracking ---------- */
+let pinchFrames = 0, liftFrames = 0, lastHandT = 0, showLm = false, handPts = null;
+const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]];
+function onHand(res, now, cv) {
+  const lm = res.landmarks && res.landmarks[0];
+  if (!lm) {
+    if (now - lastHandT > 300) {
+      handPts = null;
+      pen.seen = false; fx.reset(); fy.reset(); pinchFrames = 0;
+      if (pen.down && pen.src === 'hand') { pen.down = false; endStroke(now); }
+    }
+    return;
+  }
+  lastHandT = now;
+  handPts = lm.map(q => toScreen(q, cv));
+  if (!airDraw) { handPts = lm.map(q => toScreen(q, cv)); pen.seen = false; return; }
+  // 3D distances (x, y and depth) so fingers that merely overlap from the camera's view don't count as a pinch
+  const P3 = i => ({ x: lm[i].x * cv.vw, y: lm[i].y * cv.vh, z: (lm[i].z || 0) * cv.vw });
+  const d3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  const ratio = d3(P3(4), P3(8)) / (d3(P3(0), P3(9)) || 1);
+  const midUp = d3(P3(0), P3(12)) / (d3(P3(0), P3(10)) || 1) > 1.1;   // OK-sign: middle finger stays up
+  const s = toScreen({ x: (lm[4].x + lm[8].x) / 2, y: (lm[4].y + lm[8].y) / 2 }, cv);
+  pen.x = fx.filter(s.x / W, now / 1000) * W; pen.y = fy.filter(s.y / H, now / 1000) * H;
+  pen.seen = true; pen.t = now;
+  if (!pen.down) {
+    if (ratio < CFG.pinchOn && midUp) {
+      if (++pinchFrames >= CFG.pinchHoldFrames) { pen.down = true; pen.src = 'hand'; pinchFrames = 0; liftFrames = 0; brushPt.x = pen.x; brushPt.y = pen.y; addPoint(pen.x, pen.y, now); }
+    } else pinchFrames = 0;
+  } else if (pen.src === 'hand') {
+    if (ratio > CFG.pinchOff) { if (++liftFrames >= 2) { pen.down = false; liftFrames = 0; endStroke(now); } }
+    else liftFrames = 0;   // points are added by the stabilizer in the main loop
+  }
+  dbg.pinch = ratio.toFixed(2); dbg.okShape = midUp; dbg.pen = pen.down ? 'down' : 'up';
+}
+function onFace(res, now, cv) {
+  const lm = res.faceLandmarks && res.faceLandmarks[0];
+  if (!lm) return;
+  const m = toScreen({ x: (lm[13].x + lm[14].x) / 2, y: (lm[13].y + lm[14].y) / 2 }, cv);
+  const a = toScreen(lm[234], cv), b = toScreen(lm[454], cv);
+  mouth = { x: m.x, y: m.y, r: Math.max(60 * DPR, Math.hypot(a.x - b.x, a.y - b.y) * 0.8), t: now };
+}
+
+/* ---------- render ---------- */
+function renderMask(now) {
+  const k = CFG.maskScale;
+  maskX.setTransform(1, 0, 0, 1, 0, 0); maskX.clearRect(0, 0, maskC.width, maskC.height);
+  maskX.setTransform(k, 0, 0, k, 0, 0);
+  maskX.lineCap = 'round'; maskX.lineJoin = 'round';
+  let i = 0, j = 0; // replay strokes (clear) and breath (re-fog) in the order they happened
+  while (i < strokes.length || j < puffs.length) {
+    const s = strokes[i], p = puffs[j];
+    if (p && (!s || p.t < s.t0)) {
+      maskX.globalCompositeOperation = 'destination-out';
+      const g = maskX.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r);
+      g.addColorStop(0, `rgba(0,0,0,${p.s})`); g.addColorStop(.6, `rgba(0,0,0,${p.s * .5})`); g.addColorStop(1, 'rgba(0,0,0,0)');
+      maskX.fillStyle = g; maskX.fillRect(p.x - p.r, p.y - p.r, p.r * 2, p.r * 2); j++;
+    } else {
+      const a = strokeAlpha(s, now); i++;
+      if (a <= 0) continue;
+      maskX.globalCompositeOperation = 'source-over';
+      tracePath(maskX, s.pts);
+      maskX.strokeStyle = `rgba(255,255,255,${a})`; maskX.lineWidth = s.w; maskX.stroke();
+      if (s.drip) { const e = s.pts[s.pts.length - 1]; maskX.fillStyle = `rgba(255,255,255,${a})`; maskX.beginPath(); maskX.arc(e.x, e.y, s.w * .7, 0, 7); maskX.fill(); }
+    }
+  }
+  maskX.globalCompositeOperation = 'source-over';
+}
+
+function render(now, ui) {
+  // 1. fog = tiny blurred copy of the camera + white veil + patchy condensation
+  const F = CFG.fog;
+  fogX.fillStyle = '#cfd3d6'; fogX.fillRect(0, 0, fogC.width, fogC.height);
+  // extra contrast keeps a white top readable against a white wall
+  if (filterOK) fogX.filter = `blur(${(1.5 + 2.5 * F).toFixed(2)}px)`;
+  drawVideoCover(fogX, fogC.width, fogC.height);
+  if (filterOK) fogX.filter = 'none';
+  fogX.fillStyle = `rgba(236,240,244,${(0.05 + 0.45 * F).toFixed(3)})`; fogX.fillRect(0, 0, fogC.width, fogC.height);
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(fogC, 0, 0, W, H);
+
+  // 3. the sharp camera image, only where you've wiped
+  renderMask(now);
+  sharpX.globalCompositeOperation = 'source-over'; sharpX.clearRect(0, 0, W, H);
+  drawVideoCover(sharpX, W, H);
+  sharpX.globalCompositeOperation = 'destination-in'; sharpX.drawImage(maskC, 0, 0, W, H);
+  sharpX.globalCompositeOperation = 'source-over';
+  ctx.drawImage(sharpC, 0, 0);
+
+  // 4. "fog it all back" whoosh
+  const ra = 1 - (now - refogT) / 900;
+  if (ra > 0) { ctx.fillStyle = `rgba(240,243,246,${ra * .25})`; ctx.fillRect(0, 0, W, H); }
+
+  // 5. tracking overlay for filming the tutorial (L)
+  if (ui && showLm) {
+    ctx.lineWidth = 2 * DPR; ctx.strokeStyle = 'rgba(247,188,210,.9)'; ctx.fillStyle = '#fff';
+    if (handPts) {
+      ctx.beginPath(); for (const [a, b] of BONES) { ctx.moveTo(handPts[a].x, handPts[a].y); ctx.lineTo(handPts[b].x, handPts[b].y); } ctx.stroke();
+      for (const q of handPts) { ctx.beginPath(); ctx.arc(q.x, q.y, 4 * DPR, 0, 7); ctx.fill(); }
+    }
+    if (mouth && now - mouth.t < 1500) { ctx.beginPath(); ctx.arc(mouth.x, mouth.y, 10 * DPR, 0, 7); ctx.stroke(); }
+  }
+  // 6. pen ring (hand mode only)
+  if (ui && pen.seen && pen.src !== 'mouse' && now - pen.t < 300 && !document.body.classList.contains('clean')) {
+    ctx.beginPath(); ctx.arc(pen.x, pen.y, Math.max(4, brush * DPR * .42), 0, 7);
+    ctx.lineWidth = 1.5 * DPR; ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.stroke();
+    if (pen.down) { ctx.fillStyle = 'rgba(255,255,255,.22)'; ctx.fill(); }
+  }
+}
+
+/* ---------- main loop ---------- */
+let lastT = performance.now(), lastVT = -1, frame = 0, lastPuff = 0;
+function loop(now) {
+  const dt = Math.min(.1, (now - lastT) / 1000); lastT = now; frame++;
+  if (video.readyState >= 2 && video.currentTime !== lastVT) {
+    lastVT = video.currentTime;
+    const cv = cover();
+    if (hand && (airDraw || showLm)) { try { onHand(hand.detectForVideo(video, now), now, cv); } catch (e) { console.warn(e); } }
+    if (face && (blowing || keyBreath || showLm)) { try { onFace(face.detectForVideo(video, now), now, cv); } catch (e) { console.warn(e); } }
+  }
+  readMic(now, dt);
+  if ((blowing || keyBreath) && now - lastPuff > CFG.puffEvery) { lastPuff = now; emitPuff(now); }
+  $('#mic').classList.toggle('on', blowing || keyBreath);
+  if (pen.down && pen.src === 'hand') {
+    // lazy brush: the line only moves when the hand pulls it beyond a small radius -> jitter-free, smooth curves
+    const dx = pen.x - brushPt.x, dy = pen.y - brushPt.y, dist = Math.hypot(dx, dy), R = CFG.lazy * DPR;
+    if (dist > R) { const k = (dist - R) / dist; brushPt.x += dx * k; brushPt.y += dy * k; addPoint(brushPt.x, brushPt.y, now); }
+  }
+  updateDrips(now); prune(now);
+  render(now, true);
+  if ($('#debug').style.display === 'block') {
+    $('#debug').textContent = Object.entries({ ...dbg, strokes: strokes.length, puffs: puffs.length, hand: !!hand, face: !!face })
+      .map(([k, v]) => `${k}: ${v}`).join('\n');
+  }
+  requestAnimationFrame(loop);
+}
+
+/* ---------- UI ---------- */
+let hintTimer;
+function hint(msg, ms = 4500) {
+  const h = $('#hint'); h.textContent = msg; h.classList.add('show');
+  clearTimeout(hintTimer); if (ms) hintTimer = setTimeout(() => h.classList.remove('show'), ms);
+}
+let barTimer;
+function pokeBar() { $('#bar').classList.add('show'); clearTimeout(barTimer); barTimer = setTimeout(() => $('#bar').classList.remove('show'), 2500); }
+addEventListener('mousemove', () => started && pokeBar());
+
+function snap() {
+  render(performance.now(), false);
+  view.toBlob(b => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(b);
+    a.download = `fog-mirror-${Date.now()}.png`; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  });
+  const f = $('#flash'); f.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('on')));
+}
+function refog() { strokes.length = 0; puffs.length = 0; active = null; if (pen.down && pen.src === 'mouse') pen.down = false; refogT = performance.now(); }
+
+$('#brush').addEventListener('input', e => brush = +e.target.value);
+try { const f = localStorage.getItem('fogmirror-fog'); if (f !== null) { CFG.fog = +f; $('#fog').value = Math.round(+f * 100); } } catch (e) {}
+$('#fog').addEventListener('input', e => { CFG.fog = e.target.value / 100; try { localStorage.setItem('fogmirror-fog', CFG.fog); } catch (err) {} });
+$('#snap').addEventListener('click', snap);
+function toggleMic() { if (!an) return; micOn = !micOn; $('#mic').classList.toggle('off', !micOn); hint(micOn ? 'breath detection on' : 'breath detection off — hold space to breathe', 2500); }
+$('#mic').addEventListener('click', toggleMic);
+$('#refog').addEventListener('click', refog);
+
+const evPos = e => { const r = view.getBoundingClientRect(); return { x: (e.clientX - r.left) * DPR, y: (e.clientY - r.top) * DPR }; };
+let touchId = null;
+view.addEventListener('pointerdown', e => {
+  if (!started || touchId !== null) return;
+  e.preventDefault(); pokeBar();
+  if (pen.down && pen.src === 'hand') { pen.down = false; endStroke(performance.now()); }
+  touchId = e.pointerId; view.setPointerCapture(e.pointerId); pen.down = true; pen.src = 'mouse';
+  const p = evPos(e); addPoint(p.x, p.y, performance.now());
+});
+view.addEventListener('pointermove', e => {
+  if (e.pointerId !== touchId || !(pen.down && pen.src === 'mouse')) return;
+  const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+  for (const ev of (evs.length ? evs : [e])) { const p = evPos(ev); addPoint(p.x, p.y, performance.now()); }
+});
+const up = e => { if (e.pointerId !== touchId) return; touchId = null; if (pen.down && pen.src === 'mouse') { pen.down = false; pen.src = null; endStroke(performance.now()); } };
+view.addEventListener('contextmenu', e => e.preventDefault());
+view.addEventListener('pointerup', up); view.addEventListener('pointercancel', up);
+
+addEventListener('keydown', e => {
+  if (!started) return;
+  if (e.code === 'Space') { keyBreath = true; e.preventDefault(); }
+  else if (e.key === 's' || e.key === 'S') snap();
+  else if (e.key === 'r' || e.key === 'R') refog();
+  else if (e.key === 'm' || e.key === 'M') toggleMic();
+  else if (e.key === 'a' || e.key === 'A') { airDraw = !airDraw; if (!airDraw && pen.down && pen.src === 'hand') { pen.down = false; endStroke(performance.now()); } hint(airDraw ? 'air drawing on: pinch to write' : 'air drawing off: draw with mouse or touch', 3000); }
+  else if (e.key === 'h' || e.key === 'H') document.body.classList.toggle('clean');
+  else if (e.key === 'l' || e.key === 'L') { showLm = !showLm; if (showLm && face == null) hint('tracking dots on'); }
+  else if (e.key === 'd' || e.key === 'D') { const d = $('#debug'); d.style.display = d.style.display === 'block' ? 'none' : 'block'; }
+  else if (e.key === '[' || e.key === ']') { brush = Math.max(10, Math.min(90, brush + (e.key === ']' ? 6 : -6))); $('#brush').value = brush; pokeBar(); }
+});
+addEventListener('keyup', e => { if (e.code === 'Space') keyBreath = false; });
+addEventListener('resize', () => started && resize());
+
+/* ---------- start ---------- */
+async function create(Cls, fs, opts) {
+  try { return await Cls.createFromOptions(fs, { ...opts, baseOptions: { ...opts.baseOptions, delegate: 'GPU' } }); }
+  catch (e) { return await Cls.createFromOptions(fs, { ...opts, baseOptions: { ...opts.baseOptions, delegate: 'CPU' } }); }
+}
+async function loadModels() {
+  try {
+    hint('loading hand tracking…', 0);
+    const { FilesetResolver, HandLandmarker, FaceLandmarker } = await import(MP_URL);
+    const fs = await FilesetResolver.forVisionTasks(WASM);
+    hand = await create(HandLandmarker, fs, { numHands: 1, runningMode: 'VIDEO', minHandDetectionConfidence: 0.6, minHandPresenceConfidence: 0.6, minTrackingConfidence: 0.6, baseOptions: { modelAssetPath: HAND_MODEL } });
+    hint('pinch thumb + finger to write ✦ let go to stop ✦ blow to fog it back', 7000);
+    face = await create(FaceLandmarker, fs, { numFaces: 1, runningMode: 'VIDEO', baseOptions: { modelAssetPath: FACE_MODEL } });
+  } catch (e) {
+    console.error(e); hint('hand tracking couldn’t download (check internet / ad-blocker) — mouse drawing still works', 9000);
+  }
+}
+function camError(e) {
+  const n = e && e.name;
+  if (window.top !== window.self) return 'this preview window blocks the camera — download the file and open it directly in Chrome';
+  if (!window.isSecureContext || !navigator.mediaDevices) return 'the camera only works from a file on your computer or an https:// link — not from this address';
+  if (n === 'NotAllowedError' || n === 'SecurityError') return 'camera permission denied. Check the camera icon in the address bar, AND on a Mac: System Settings → Privacy & Security → Camera → turn on Google Chrome, then restart Chrome';
+  if (n === 'NotReadableError' || n === 'AbortError') return 'your camera is busy in another app (Zoom, FaceTime, Photo Booth, Meet, OBS…). Quit it and press Start again';
+  if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'no camera found — is one connected?';
+  return 'camera error: ' + (n || '') + ' ' + ((e && e.message) || e);
+}
+$('#startBtn').addEventListener('click', async () => {
+  const st = $('#status'); st.textContent = 'asking for camera…';
+  if (window.top !== window.self || !navigator.mediaDevices) { st.textContent = camError(null); return; }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, // keep the "whoosh" of blowing
+    });
+  } catch (e) {
+    try { stream = await navigator.mediaDevices.getUserMedia({ video: true }); }
+    catch (e2) { console.error(e, e2); st.textContent = camError(e2); return; }
+  }
+  video.srcObject = stream;
+  try { await video.play(); } catch (e) { st.textContent = 'camera opened but the video wouldn’t play: ' + e.message; return; }
+  if (stream.getAudioTracks().length) setupMic(stream); else $('#mic').classList.add('off');
+  started = true; resize(); $('#start').classList.add('gone'); pokeBar();
+  requestAnimationFrame(loop);
+  loadModels();
+});
+</script>
+</body>
+</html>
